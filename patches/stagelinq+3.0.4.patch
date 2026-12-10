@@ -115,14 +115,18 @@ diff --git a/node_modules/stagelinq/dist/network/NetworkDevice.js b/node_modules
 index f9aa345..63b4f26 100644
 --- a/node_modules/stagelinq/dist/network/NetworkDevice.js
 +++ b/node_modules/stagelinq/dist/network/NetworkDevice.js
-@@ -44,7 +44,16 @@ const sleep_1 = require("../utils/sleep");
+@@ -44,7 +44,20 @@ const sleep_1 = require("../utils/sleep");
  const trackPath_1 = require("../utils/trackPath");
  const assert_1 = require("assert");
  const WriteContext_1 = require("../utils/WriteContext");
 -const FileType = __importStar(require("file-type"));
++let fileTypePromise;
 +const FileType = {
 +    async fromBuffer(buffer) {
-+        const mod = await import('file-type');
++        const mod = await (fileTypePromise ??= import('file-type').catch((err) => {
++            fileTypePromise = undefined;
++            throw err;
++        }));
 +        const fromBuffer = mod.fileTypeFromBuffer ?? mod.fromBuffer ?? mod.default?.fileTypeFromBuffer ?? mod.default?.fromBuffer;
 +        if (typeof fromBuffer !== 'function') {
 +            throw new TypeError('file-type module does not export fileTypeFromBuffer or fromBuffer');
