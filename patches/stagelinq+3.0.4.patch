@@ -1,5 +1,5 @@
 diff --git a/node_modules/stagelinq/dist/Databases/Databases.js b/node_modules/stagelinq/dist/Databases/Databases.js
-index 4dd6518..c1aae65 100644
+index 4dd6518..f67373c 100644
 --- a/node_modules/stagelinq/dist/Databases/Databases.js
 +++ b/node_modules/stagelinq/dist/Databases/Databases.js
 @@ -72,12 +72,19 @@ class Databases extends stream_1.EventEmitter {
@@ -88,8 +88,57 @@ index 2e9b9ac..cc4c0f3 100644
          if (cueData && deck) {
              this.queue[deck].push({ layer: deck, ...cueData });
          }
+diff --git a/node_modules/stagelinq/dist/eaas/discoverer.js b/node_modules/stagelinq/dist/eaas/discoverer.js
+index a11eec8..4178bfe 100644
+--- a/node_modules/stagelinq/dist/eaas/discoverer.js
++++ b/node_modules/stagelinq/dist/eaas/discoverer.js
+@@ -14,7 +14,7 @@ exports.EAASDiscoverer = void 0;
+ const dgram_1 = require("dgram");
+ const events_1 = require("events");
+ const os_1 = require("os");
+-const ip_1 = require("ip");
++const tcp_1 = require("../utils/tcp");
+ const LogEmitter_1 = require("../LogEmitter");
+ const types_1 = require("./types");
+ const messages_1 = require("./messages");
+@@ -209,8 +209,7 @@ class EAASDiscoverer extends events_1.EventEmitter {
+             for (const entry of iface) {
+                 if (entry.family === 'IPv4' && !entry.internal) {
+                     try {
+-                        const info = (0, ip_1.subnet)(entry.address, entry.netmask);
+-                        targets.push(info.broadcastAddress);
++                        targets.push((0, tcp_1.getIpv4BroadcastAddress)(entry.address, entry.netmask));
+                     }
+                     catch (err) {
+                         LogEmitter_1.Logger.warn(`EAAS: Failed to get broadcast for ${entry.address}: ${err}`);
+diff --git a/node_modules/stagelinq/dist/network/NetworkDevice.js b/node_modules/stagelinq/dist/network/NetworkDevice.js
+index f9aa345..63b4f26 100644
+--- a/node_modules/stagelinq/dist/network/NetworkDevice.js
++++ b/node_modules/stagelinq/dist/network/NetworkDevice.js
+@@ -44,7 +44,20 @@ const sleep_1 = require("../utils/sleep");
+ const trackPath_1 = require("../utils/trackPath");
+ const assert_1 = require("assert");
+ const WriteContext_1 = require("../utils/WriteContext");
+-const FileType = __importStar(require("file-type"));
++let fileTypePromise;
++const FileType = {
++    async fromBuffer(buffer) {
++        const mod = await (fileTypePromise ??= import('file-type').catch((err) => {
++            fileTypePromise = undefined;
++            throw err;
++        }));
++        const fromBuffer = mod.fileTypeFromBuffer ?? mod.fromBuffer ?? mod.default?.fileTypeFromBuffer ?? mod.default?.fromBuffer;
++        if (typeof fromBuffer !== 'function') {
++            throw new TypeError('file-type module does not export fileTypeFromBuffer or fromBuffer');
++        }
++        return fromBuffer(buffer);
++    },
++};
+ const fs = __importStar(require("fs"));
+ const tcp = __importStar(require("../utils/tcp"));
+ const better_sqlite3_1 = __importDefault(require("better-sqlite3"));
 diff --git a/node_modules/stagelinq/dist/network/StageLinqDevices.js b/node_modules/stagelinq/dist/network/StageLinqDevices.js
-index 00656fc..eef4352 100644
+index 00656fc..b673840 100644
 --- a/node_modules/stagelinq/dist/network/StageLinqDevices.js
 +++ b/node_modules/stagelinq/dist/network/StageLinqDevices.js
 @@ -82,27 +82,8 @@ class StageLinqDevices extends events_1.EventEmitter {
@@ -222,8 +271,32 @@ index 00656fc..eef4352 100644
      }
      deviceId(device) {
          return `${device.address}:${device.port}:` +
+diff --git a/node_modules/stagelinq/dist/network/announce.js b/node_modules/stagelinq/dist/network/announce.js
+index 408d2f4..97cca7d 100644
+--- a/node_modules/stagelinq/dist/network/announce.js
++++ b/node_modules/stagelinq/dist/network/announce.js
+@@ -17,7 +17,7 @@ const dgram_1 = require("dgram");
+ const LogEmitter_1 = require("../LogEmitter");
+ const os_1 = require("os");
+ const assert_1 = require("assert");
+-const ip_1 = require("ip");
++const tcp_1 = require("../utils/tcp");
+ const WriteContext_1 = require("../utils/WriteContext");
+ /**
+  * Find all broadcast targets for network interfaces.
+@@ -36,9 +36,8 @@ function findBroadcastTargets() {
+             continue;
+         for (const entry of i) {
+             if (entry.family === 'IPv4' && entry.internal === false) {
+-                const info = (0, ip_1.subnet)(entry.address, entry.netmask);
+                 targets.push({
+-                    broadcastIP: info.broadcastAddress,
++                    broadcastIP: (0, tcp_1.getIpv4BroadcastAddress)(entry.address, entry.netmask),
+                     localIP: entry.address,
+                 });
+             }
 diff --git a/node_modules/stagelinq/dist/services/FileTransfer.js b/node_modules/stagelinq/dist/services/FileTransfer.js
-index 5a95c7d..42b417f 100644
+index 5a95c7d..68a8fba 100644
 --- a/node_modules/stagelinq/dist/services/FileTransfer.js
 +++ b/node_modules/stagelinq/dist/services/FileTransfer.js
 @@ -24,27 +24,32 @@ class FileTransfer extends Service_1.Service {
@@ -542,7 +615,7 @@ index 5a95c7d..42b417f 100644
          await this.writeWithLength(ctx);
      }
 diff --git a/node_modules/stagelinq/dist/services/Service.js b/node_modules/stagelinq/dist/services/Service.js
-index c2c81c6..43aa50e 100644
+index c2c81c6..dbf91ec 100644
 --- a/node_modules/stagelinq/dist/services/Service.js
 +++ b/node_modules/stagelinq/dist/services/Service.js
 @@ -104,6 +104,7 @@ class Service extends events_1.EventEmitter {
@@ -756,3 +829,43 @@ index 9562ac2..4c09e32 100644
  ];
  const MAGIC_MARKER = 'smaa';
  // FIXME: Is this thing really an interval?
+diff --git a/node_modules/stagelinq/dist/utils/tcp.js b/node_modules/stagelinq/dist/utils/tcp.js
+index c232733..ea5efd4 100644
+--- a/node_modules/stagelinq/dist/utils/tcp.js
++++ b/node_modules/stagelinq/dist/utils/tcp.js
+@@ -1,10 +1,35 @@
+ "use strict";
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.connect = connect;
++exports.getIpv4BroadcastAddress = getIpv4BroadcastAddress;
+ const net_1 = require("net");
+ const promise_socket_1 = require("promise-socket");
+ const types_1 = require("../types");
+ const LogEmitter_1 = require("../LogEmitter");
++function parseIpv4Octets(value, label) {
++    if (typeof value !== 'string') {
++        throw new Error(`Invalid IPv4 ${label}: ${value}`);
++    }
++    const parts = value.split('.');
++    if (parts.length !== 4) {
++        throw new Error(`Invalid IPv4 ${label}: ${value}`);
++    }
++    return parts.map((part) => {
++        if (!/^\d{1,3}$/.test(part)) {
++            throw new Error(`Invalid IPv4 ${label}: ${value}`);
++        }
++        const octet = Number(part);
++        if (octet > 255) {
++            throw new Error(`Invalid IPv4 ${label}: ${value}`);
++        }
++        return octet;
++    });
++}
++function getIpv4BroadcastAddress(address, netmask) {
++    const addrParts = parseIpv4Octets(address, 'address');
++    const maskParts = parseIpv4Octets(netmask, 'netmask');
++    return addrParts.map((octet, idx) => octet | (~maskParts[idx] & 0xff)).join('.');
++}
+ async function connect(p_ip, p_port) {
+     const socket = new net_1.Socket();
+     socket.setTimeout(types_1.CONNECT_TIMEOUT);
