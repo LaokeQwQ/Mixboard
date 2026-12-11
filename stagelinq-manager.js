@@ -89,6 +89,7 @@ class StagelinqManager extends EventEmitter {
                 downloadDbSources: true,
                 enableFileTranfer: true,
                 maxRetries: 10,
+                logger: this._createStagelinqLogger(),
             });
             this._attachStagelinqLogger(this.stagelinqInstance.logger);
 
@@ -184,22 +185,8 @@ class StagelinqManager extends EventEmitter {
             });
 
             // BeatInfo — real-time beat/sample position per deck
-            this.stagelinqInstance.on('beatMessage', (beatData) => {
-                if (beatData && beatData.decks) {
-                    beatData.decks.forEach((deckBeat, idx) => {
-                        const deckNum = idx + 1;
-                        if (this.state.decks[deckNum]) {
-                            const deck = this.state.decks[deckNum];
-                            deck.beatPosition = deckBeat.beat || 0;
-                            deck.totalBeats = deckBeat.totalBeats || 0;
-                            // Calculate current position from samples
-                            if (deckBeat.samples && deck.sampleRate > 0) {
-                                deck.currentPosition = deckBeat.samples / deck.sampleRate;
-                            }
-                        }
-                    });
-                    this.emit('stateUpdate', this.state);
-                }
+            this.stagelinqInstance.on('beatMessage', (infoOrBeatData, maybeBeatData) => {
+                this._applyBeatMessage(infoOrBeatData, maybeBeatData);
             });
 
             // Database downloaded — store path for artwork queries
@@ -723,6 +710,40 @@ class StagelinqManager extends EventEmitter {
             });
         }
         this.emit('stateUpdate', this.state);
+    }
+
+    _applyBeatMessage(infoOrBeatData, maybeBeatData) {
+        const beatData = maybeBeatData && maybeBeatData.decks ? maybeBeatData : infoOrBeatData;
+        if (beatData && beatData.decks) {
+            beatData.decks.forEach((deckBeat, idx) => {
+                const deckNum = idx + 1;
+                if (this.state.decks[deckNum]) {
+                    const deck = this.state.decks[deckNum];
+                    deck.beatPosition = deckBeat.beat || 0;
+                    deck.totalBeats = deckBeat.totalBeats || 0;
+                    // Calculate current position from samples
+                    if (deckBeat.samples && deck.sampleRate > 0) {
+                        deck.currentPosition = deckBeat.samples / deck.sampleRate;
+                    }
+                }
+            });
+            this.emit('stateUpdate', this.state);
+        }
+    }
+
+    _createStagelinqLogger() {
+        return {
+            trace() { },
+            debug() { },
+            info() { },
+            warn: (...args) => {
+                console.warn('[StagelinQ] Library warning:', ...args);
+            },
+            error: (...args) => {
+                const details = args.map(arg => arg instanceof Error ? (arg.stack || arg.message) : arg);
+                console.error('[StagelinQ] Library error:', ...details);
+            },
+        };
     }
 
     _attachStagelinqLogger(logger) {

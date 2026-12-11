@@ -5,8 +5,11 @@ const os = require('node:os');
 const path = require('node:path');
 
 const stagelinq = require('stagelinq');
+const Database = require('better-sqlite3');
+const { DbConnection } = require('stagelinq/dist/Databases/DbConnection');
 const { NetworkDevice } = require('stagelinq/dist/network/NetworkDevice');
 const { EAASDiscoverer } = require('stagelinq/dist/eaas/discoverer');
+const { States } = require('stagelinq/dist/services/StateMap');
 const { getIpv4BroadcastAddress } = require('stagelinq/dist/utils/tcp');
 
 test('loads stagelinq CJS exports without the legacy ip package', () => {
@@ -55,6 +58,55 @@ test('detects album art file types with upgraded ESM file-type from CJS', async 
         assert.equal(fs.existsSync(path.join(tmpDir, '1.png')), true);
         assert.equal(fs.existsSync(path.join(tmpDir, '2.jpg')), true);
         assert.equal(fs.existsSync(path.join(tmpDir, '3')), true);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('exposes valid patched StateMap subscriptions and forwards DB and beat events', () => {
+    assert.ok(States.length > 0);
+    assert.equal(States.every(state => typeof state === 'string' && state.length > 0), true);
+    assert.ok(States.includes('/GUI/Decks/Deck/'));
+    assert.ok(States.includes('/Client/Librarian/'));
+    assert.ok(States.includes('/Engine/Deck1/Pad/'));
+
+    const instance = new stagelinq.StageLinqInstance();
+    try {
+        const events = [];
+        instance.on('dbDownloaded', (sourceId, dbPath) => events.push(['dbDownloaded', sourceId, dbPath]));
+        instance.on('dbProgress', (...args) => events.push(['dbProgress', ...args]));
+        instance.on('beatMessage', (info, data) => events.push(['beatMessage', info, data]));
+
+        instance.devices.databases.emit('dbDownloaded', 'net://dev/USB', '/tmp/m.db');
+        instance.devices.databases.emit('dbProgress', 'net://dev/USB', 100, 50, 50);
+        instance.devices.emit('beatMessage', { address: '127.0.0.1' }, { decks: [{ beat: 1 }] });
+
+        assert.deepEqual(events, [
+            ['dbDownloaded', 'net://dev/USB', '/tmp/m.db'],
+            ['dbProgress', 'net://dev/USB', 100, 50, 50],
+            ['beatMessage', { address: '127.0.0.1' }, { decks: [{ beat: 1 }] }],
+        ]);
+    } finally {
+        instance.devices.disconnectAll();
+    }
+});
+
+test('opens SQLite databases with both better-sqlite3 and stagelinq DbConnection', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mixboard-sqlite-'));
+    const dbPath = path.join(tmpDir, 'test.db');
+    try {
+        const writer = new Database(dbPath);
+        writer.exec('CREATE TABLE Track (path TEXT, title TEXT)');
+        writer.prepare('INSERT INTO Track VALUES (?, ?)').run('/music/a.flac', 'Track A');
+        writer.close();
+
+        const reader = new Database(dbPath, { readonly: true });
+        assert.equal(reader.prepare('SELECT title FROM Track WHERE path = ?').get('/music/a.flac').title, 'Track A');
+        reader.close();
+
+        const conn = new DbConnection(dbPath);
+        assert.equal(conn.getTrackInfo('/music/a.flac').title, 'Track A');
+        conn.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
