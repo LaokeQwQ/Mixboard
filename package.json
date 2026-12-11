@@ -7,7 +7,7 @@
     "start": "node server.js",
     "dev": "node server.js --demo",
     "test": "node --test",
-    "postinstall": "patch-package"
+    "postinstall": "node patches/apply-patches.js"
   },
   "repository": {
     "type": "git",
@@ -29,11 +29,13 @@
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "express": "^5.3.0",
-    "patch-package": "^8.0.1",
     "stagelinq": "^3.5.7",
     "ws": "^8.23.2"
   },
   "overrides": {
-    "file-type": "^21.3.4"
+    "better-sqlite3-multiple-ciphers": "^13.2.0",
+    "file-type": "^22.3.0",
+    "ipaddr.js": "^2.5.0",
+    "promise-socket": "^8.0.0"
   }
 }

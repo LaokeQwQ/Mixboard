@@ -1,20 +1,49 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+const express = require('express');
+const proxyAddr = require('proxy-addr');
+const { WebSocket, WebSocketServer } = require('ws');
 const stagelinq = require('stagelinq');
 const Database = require('better-sqlite3');
 const { DbConnection } = require('stagelinq/dist/Databases/DbConnection');
 const { NetworkDevice } = require('stagelinq/dist/network/NetworkDevice');
 const { EAASDiscoverer } = require('stagelinq/dist/eaas/discoverer');
 const { States } = require('stagelinq/dist/services/StateMap');
-const { getIpv4BroadcastAddress } = require('stagelinq/dist/utils/tcp');
+const { connect: tcpConnect, getIpv4BroadcastAddress } = require('stagelinq/dist/utils/tcp');
 
-test('loads stagelinq CJS exports without the legacy ip package', () => {
+test('loads stagelinq CJS exports without legacy ip, console-stamp, or deprecated prebuild-install', () => {
     assert.equal(typeof stagelinq.StageLinqInstance, 'function');
     assert.throws(() => require.resolve('ip'), { code: 'MODULE_NOT_FOUND' });
+    assert.throws(() => require.resolve('console-stamp'), { code: 'MODULE_NOT_FOUND' });
+    assert.throws(() => require.resolve('prebuild-install'), { code: 'MODULE_NOT_FOUND' });
+
+    const b3mcPkg = require('better-sqlite3-multiple-ciphers/package.json');
+    const ipaddrPkg = require('ipaddr.js/package.json');
+    const routerPkg = require('router/package.json');
+    assert.ok(Number(b3mcPkg.version.split('.')[0]) >= 13);
+    assert.ok(Number(ipaddrPkg.version.split('.')[0]) >= 2);
+    assert.equal(routerPkg.version.startsWith('2.3.'), true);
+
+    const stagelinqDist = path.dirname(require.resolve('stagelinq'));
+    const walkJs = (dir) => {
+        const files = [];
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) files.push(...walkJs(full));
+            else if (entry.name.endsWith('.js')) files.push(full);
+        }
+        return files;
+    };
+    for (const file of walkJs(stagelinqDist)) {
+        const content = fs.readFileSync(file, 'utf8');
+        assert.doesNotMatch(content, /require\(["'](?:ip|console-stamp)["']\)/, `Unexpected legacy require in ${file}`);
+    }
 });
 
 test('computes IPv4 broadcast addresses accurately and validates octets', () => {
@@ -109,5 +138,76 @@ test('opens SQLite databases with both better-sqlite3 and stagelinq DbConnection
         conn.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('connects and exchanges TCP bytes using upgraded ESM promise-socket 8', async () => {
+    const server = net.createServer((socket) => {
+        socket.on('data', (chunk) => socket.write(Buffer.concat([Buffer.from('echo:'), chunk])));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    let conn;
+    try {
+        conn = await tcpConnect('127.0.0.1', port);
+        const replyPromise = new Promise((resolve) => {
+            conn.socket.once('data', (buf) => resolve(buf.toString('utf8')));
+        });
+        await conn.write(Buffer.from('stagelinq-ping'));
+        const reply = await replyPromise;
+        assert.equal(reply, 'echo:stagelinq-ping');
+    } finally {
+        if (conn) conn.destroy();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+
+test('handles proxy-addr with upgraded ipaddr.js 2.x and serves Express 5 + WebSocket traffic', async () => {
+    const trustLocal = proxyAddr.compile(['loopback', 'uniquelocal', '192.168.10.0/255.255.255.0']);
+    assert.equal(trustLocal('127.0.0.1', 0), true);
+    assert.equal(trustLocal('::ffff:127.0.0.1', 0), true);
+    assert.equal(trustLocal('192.168.10.42', 0), true);
+    assert.equal(trustLocal('8.8.8.8', 0), false);
+
+    const app = express();
+    app.set('trust proxy', ['loopback', 'uniquelocal']);
+    app.use(express.json());
+    app.post('/echo/:deck', (req, res) => {
+        res.json({ deck: req.params.deck, ip: req.ip, body: req.body });
+    });
+
+    const server = http.createServer(app);
+    const wss = new WebSocketServer({ server });
+    wss.on('connection', (ws) => {
+        ws.send(JSON.stringify({ type: 'hello', ok: true }));
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+        const httpRes = await fetch(`http://127.0.0.1:${port}/echo/2`, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                'x-forwarded-for': '203.0.113.9, 10.0.0.5',
+            },
+            body: JSON.stringify({ bpm: 128 }),
+        });
+        assert.equal(httpRes.status, 200);
+        const json = await httpRes.json();
+        assert.deepEqual(json, { deck: '2', ip: '203.0.113.9', body: { bpm: 128 } });
+
+        const wsMsg = await new Promise((resolve, reject) => {
+            const client = new WebSocket(`ws://127.0.0.1:${port}`);
+            client.once('message', (data) => {
+                client.close();
+                resolve(JSON.parse(data.toString('utf8')));
+            });
+            client.once('error', reject);
+        });
+        assert.deepEqual(wsMsg, { type: 'hello', ok: true });
+    } finally {
+        await new Promise((resolve) => wss.close(resolve));
+        await new Promise((resolve) => server.close(resolve));
     }
 });
