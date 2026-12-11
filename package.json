@@ -27,11 +27,11 @@
   },
   "homepage": "https://github.com/LaokeQwQ/Mixboard#readme",
   "dependencies": {
-    "better-sqlite3": "^12.6.2",
-    "express": "^5.2.1",
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
     "patch-package": "^8.0.1",
-    "stagelinq": "^3.0.4",
-    "ws": "^8.23.0"
+    "stagelinq": "^3.5.7",
+    "ws": "^8.23.2"
   },
   "overrides": {
     "file-type": "^21.3.4"

@@ -1,10 +1,10 @@
 diff --git a/node_modules/stagelinq/dist/Databases/Databases.js b/node_modules/stagelinq/dist/Databases/Databases.js
-index 4dd6518..f67373c 100644
+index a8a62a6..4dda4f9 100644
 --- a/node_modules/stagelinq/dist/Databases/Databases.js
 +++ b/node_modules/stagelinq/dist/Databases/Databases.js
-@@ -72,12 +72,19 @@ class Databases extends stream_1.EventEmitter {
+@@ -73,12 +73,19 @@ class Databases extends stream_1.EventEmitter {
          // Read database from source
-         LogEmitter_1.Logger.debug(`Reading database ${sourceId}`);
+         this.logger.debug(`Reading database ${sourceId}`);
          this.emit('dbDownloading', sourceId, dbPath);
 -        service.on('fileTransferProgress', (progress) => {
 +        const onProgress = (progress) => {
@@ -24,72 +24,72 @@ index 4dd6518..f67373c 100644
 +        finally {
 +            service.off('fileTransferProgress', onProgress);
 +        }
-         LogEmitter_1.Logger.debug(`Saving ${sourceId} to ${dbPath}`);
+         this.logger.debug(`Saving ${sourceId} to ${dbPath}`);
          fs.writeFileSync(dbPath, Buffer.from(file));
          this.sources.set(sourceId, dbPath);
 diff --git a/node_modules/stagelinq/dist/StageLinq/index.js b/node_modules/stagelinq/dist/StageLinq/index.js
-index 403eaf7..a30e3a6 100644
+index e6696d4..3d730e6 100644
 --- a/node_modules/stagelinq/dist/StageLinq/index.js
 +++ b/node_modules/stagelinq/dist/StageLinq/index.js
-@@ -50,6 +50,10 @@ class StageLinqInstance extends events_1.EventEmitter {
-         this.devices.on('nowPlaying', (status) => this.emit('nowPlaying', status));
+@@ -51,6 +51,9 @@ class StageLinqInstance extends events_1.EventEmitter {
          this.devices.on('stateChanged', (status) => this.emit('stateChanged', status));
          this.devices.on('message', (info, data) => this.emit('message', info, data));
-+        this.devices.on('beatMessage', (data) => this.emit('beatMessage', data));
+         this.devices.on('beatMessage', (info, data) => this.emit('beatMessage', info, data));
 +        // Forward database events
 +        this.devices.databases.on('dbDownloaded', (sourceId, dbPath) => this.emit('dbDownloaded', sourceId, dbPath));
 +        this.devices.databases.on('dbProgress', (sourceId, total, downloaded, percent) => this.emit('dbProgress', sourceId, total, downloaded, percent));
      }
      /**
       * Whether the instance is currently connected
-@@ -81,7 +85,12 @@ class StageLinqInstance extends events_1.EventEmitter {
+@@ -82,7 +85,13 @@ class StageLinqInstance extends events_1.EventEmitter {
          const msg = (0, network_1.createDiscoveryMessage)(types_1.Action.Login, this.instanceOptions.actingAs);
-         await (0, network_1.announce)(msg);
+         await (0, network_1.announce)(msg, this.instanceLogger);
          this.listener.listenForDevices(async (connectionInfo) => {
 -            await this.devices.handleDevice(connectionInfo);
 +            try {
 +                await this.devices.handleDevice(connectionInfo);
-+            } catch (e) {
++            }
++            catch (e) {
 +                // Prevent unhandled rejection from crashing the process
-+                LogEmitter_1.Logger.warn(`handleDevice error for ${connectionInfo.address}: ${e.message}`);
++                this.instanceLogger.warn(`handleDevice error for ${connectionInfo.address}: ${e instanceof Error ? e.message : e}`);
 +            }
          });
          this._isConnected = true;
          this.emit('listening');
 diff --git a/node_modules/stagelinq/dist/devices/Player.js b/node_modules/stagelinq/dist/devices/Player.js
-index 2e9b9ac..cc4c0f3 100644
+index 1c7e36b..3d82039 100644
 --- a/node_modules/stagelinq/dist/devices/Player.js
 +++ b/node_modules/stagelinq/dist/devices/Player.js
-@@ -86,11 +86,22 @@ class Player extends events_1.EventEmitter {
-                         : (/Track\/ArtistName$/.test(name)) ? { artist: json.string }
-                             : (/Track\/TrackData$/.test(name)) ? { hasTrackData: json.state }
-                                 : (/Track\/TrackName$/.test(name)) ? { fileLocation: json.string }
--                                    : (/CurrentBPM$/.test(name)) ? { currentBpm: json.value }
--                                        : (/ExternalMixerVolume$/.test(name)) ? { externalMixerVolume: json.value }
--                                            : (/Play$/.test(name)) ? { play: json.state }
--                                                : (/PlayerJogColor[A-D]$/.test(name)) ? { jogColor: json.color }
--                                                    : null;
-+                                    : (/Track\/CurrentBPM$/.test(name)) ? { trackBpm: json.value }
-+                                        : (/CurrentBPM$/.test(name)) ? { currentBpm: json.value }
-+                                            : (/ExternalMixerVolume$/.test(name)) ? { externalMixerVolume: json.value }
-+                                                : (/Play$/.test(name)) ? { play: json.state }
-+                                                    : (/Speed$/.test(name)) ? { speed: json.value }
-+                                                        : (/SyncMode$/.test(name)) ? { syncMode: json.state }
-+                                                            : (/PlayerJogColor[A-D]$/.test(name)) ? { jogColor: json.color }
-+                                                                : (/Hotcue1$/i.test(name)) ? { hotcue1: { state: json.state, color: json.color } }
-+                                                                    : (/Hotcue2$/i.test(name)) ? { hotcue2: { state: json.state, color: json.color } }
-+                                                                        : (/Hotcue3$/i.test(name)) ? { hotcue3: { state: json.state, color: json.color } }
-+                                                                            : (/Hotcue4$/i.test(name)) ? { hotcue4: { state: json.state, color: json.color } }
-+                                                                                : (/Hotcue5$/i.test(name)) ? { hotcue5: { state: json.state, color: json.color } }
-+                                                                                    : (/Hotcue6$/i.test(name)) ? { hotcue6: { state: json.state, color: json.color } }
-+                                                                                        : (/Hotcue7$/i.test(name)) ? { hotcue7: { state: json.state, color: json.color } }
-+                                                                                            : (/Hotcue8$/i.test(name)) ? { hotcue8: { state: json.state, color: json.color } }
-+                                                                                                : null;
+@@ -91,11 +91,22 @@ class Player extends events_1.EventEmitter {
+                                         : (/Track\/CurrentKey$/.test(name)) ? { key: json.string }
+                                             : (/Track\/TrackLength$/.test(name)) ? { trackLength: json.value }
+                                                 : (/Track\/TrackUri$/.test(name)) ? { trackUri: json.string }
+-                                                    : (/CurrentBPM$/.test(name)) ? { currentBpm: json.value }
+-                                                        : (/ExternalMixerVolume$/.test(name)) ? { externalMixerVolume: json.value }
+-                                                            : (/Play$/.test(name)) ? { play: json.state }
+-                                                                : (/PlayerJogColor[A-D]$/.test(name)) ? { jogColor: json.color }
+-                                                                    : null;
++                                                    : (/Track\/CurrentBPM$/.test(name)) ? { trackBpm: json.value }
++                                                        : (/CurrentBPM$/.test(name)) ? { currentBpm: json.value }
++                                                            : (/ExternalMixerVolume$/.test(name)) ? { externalMixerVolume: json.value }
++                                                                : (/Play$/.test(name)) ? { play: json.state }
++                                                                    : (/Speed$/.test(name)) ? { speed: json.value }
++                                                                        : (/SyncMode$/.test(name)) ? { syncMode: json.state }
++                                                                            : (/PlayerJogColor[A-D]$/.test(name)) ? { jogColor: json.color }
++                                                                                : (/Hotcue1$/i.test(name)) ? { hotcue1: { state: json.state, color: json.color } }
++                                                                                    : (/Hotcue2$/i.test(name)) ? { hotcue2: { state: json.state, color: json.color } }
++                                                                                        : (/Hotcue3$/i.test(name)) ? { hotcue3: { state: json.state, color: json.color } }
++                                                                                            : (/Hotcue4$/i.test(name)) ? { hotcue4: { state: json.state, color: json.color } }
++                                                                                                : (/Hotcue5$/i.test(name)) ? { hotcue5: { state: json.state, color: json.color } }
++                                                                                                    : (/Hotcue6$/i.test(name)) ? { hotcue6: { state: json.state, color: json.color } }
++                                                                                                        : (/Hotcue7$/i.test(name)) ? { hotcue7: { state: json.state, color: json.color } }
++                                                                                                            : (/Hotcue8$/i.test(name)) ? { hotcue8: { state: json.state, color: json.color } }
++                                                                                                                : null;
          if (cueData && deck) {
              this.queue[deck].push({ layer: deck, ...cueData });
          }
 diff --git a/node_modules/stagelinq/dist/eaas/discoverer.js b/node_modules/stagelinq/dist/eaas/discoverer.js
-index a11eec8..4178bfe 100644
+index 8fd451e..3d9c09f 100644
 --- a/node_modules/stagelinq/dist/eaas/discoverer.js
 +++ b/node_modules/stagelinq/dist/eaas/discoverer.js
 @@ -14,7 +14,7 @@ exports.EAASDiscoverer = void 0;
@@ -98,21 +98,21 @@ index a11eec8..4178bfe 100644
  const os_1 = require("os");
 -const ip_1 = require("ip");
 +const tcp_1 = require("../utils/tcp");
- const LogEmitter_1 = require("../LogEmitter");
+ const logger_1 = require("../types/logger");
  const types_1 = require("./types");
  const messages_1 = require("./messages");
-@@ -209,8 +209,7 @@ class EAASDiscoverer extends events_1.EventEmitter {
-             for (const entry of iface) {
-                 if (entry.family === 'IPv4' && !entry.internal) {
+@@ -213,8 +213,7 @@ class EAASDiscoverer extends events_1.EventEmitter {
+                     if (entry.address.startsWith('169.254.'))
+                         continue;
                      try {
 -                        const info = (0, ip_1.subnet)(entry.address, entry.netmask);
 -                        targets.push(info.broadcastAddress);
 +                        targets.push((0, tcp_1.getIpv4BroadcastAddress)(entry.address, entry.netmask));
                      }
                      catch (err) {
-                         LogEmitter_1.Logger.warn(`EAAS: Failed to get broadcast for ${entry.address}: ${err}`);
+                         this.logger.warn(`EAAS: Failed to get broadcast for ${entry.address}: ${err}`);
 diff --git a/node_modules/stagelinq/dist/network/NetworkDevice.js b/node_modules/stagelinq/dist/network/NetworkDevice.js
-index f9aa345..63b4f26 100644
+index f6b6cff..aecc7ad 100644
 --- a/node_modules/stagelinq/dist/network/NetworkDevice.js
 +++ b/node_modules/stagelinq/dist/network/NetworkDevice.js
 @@ -44,7 +44,20 @@ const sleep_1 = require("../utils/sleep");
@@ -136,60 +136,39 @@ index f9aa345..63b4f26 100644
 +};
  const fs = __importStar(require("fs"));
  const tcp = __importStar(require("../utils/tcp"));
- const better_sqlite3_1 = __importDefault(require("better-sqlite3"));
+ const better_sqlite3_multiple_ciphers_1 = __importDefault(require("better-sqlite3-multiple-ciphers"));
 diff --git a/node_modules/stagelinq/dist/network/StageLinqDevices.js b/node_modules/stagelinq/dist/network/StageLinqDevices.js
-index 00656fc..b673840 100644
+index 852a93e..c1da5f1 100644
 --- a/node_modules/stagelinq/dist/network/StageLinqDevices.js
 +++ b/node_modules/stagelinq/dist/network/StageLinqDevices.js
-@@ -82,27 +82,8 @@ class StageLinqDevices extends events_1.EventEmitter {
-     }
-     ////////////////////////////////////////////////////////////////////////////
-     /**
--     * Waits for all devices to be connected with databases downloaded
--     * then connects to the StateMap.
--     *
--     * Explained:
--     *
--     * Why wait for all devices? Because a race condition exists when using the
--     * database methods.
--     *
--     * If there are two SC6000 players on the network both will be sending
--     * broadcast packets and so their StateMap can be initialized at any time
--     * in any order.
--     *
--     * Assume you have player 1 and player 2 linked. Player 2 has a track that
--     * is loaded from a USB drive plugged into player 1. Player 2 will be
--     * ready before Player 1 because Player 1 will still be downloading a large
--     * database. The race condition is if you try to read from the database on
--     * the track that is plugged into Player 1 that isn't ready yet.
--     *
--     * This method prevents that by waiting for both players to connect and
--     * have their databases loaded before initializing the StateMap.
--     *
-+     * Waits for device discovery to settle, initializes StateMap first, and
-+     * starts optional artwork databases afterwards.
-      */
-     waitForAllDevices() {
-         LogEmitter_1.Logger.log('Start watching for devices ...');
-@@ -118,10 +99,28 @@ class StageLinqDevices extends events_1.EventEmitter {
-                 LogEmitter_1.Logger.debug(`Devices found: ${values.length} ${JSON.stringify(entries)}`);
-                 if (this.deviceWatchTimeout)
-                     clearInterval(this.deviceWatchTimeout);
+@@ -151,19 +151,28 @@ class StageLinqDevices extends events_1.EventEmitter {
+                 this.logger.debug('All devices found!');
+                 this.logger.debug(`Devices found: ${values.length} ${JSON.stringify(entries)}`);
+                 this.deviceWatchTimeout = null;
 -                for (const cb of this.stateMapCallback) {
--                    this.setupStateMap(cb.connectionInfo, cb.networkDevice);
+-                    // setupStateMap connects to the device's StateMap service, which can
+-                    // time out if the device dropped off the network between discovery
+-                    // and here. This runs detached inside a setTimeout, so an unhandled
+-                    // rejection would surface as an uncaught error and crash the app
+-                    // (NP3-447). Log and move on; the device is retried on rediscovery.
+-                    void this.setupStateMap(cb.connectionInfo, cb.networkDevice)
+-                        .catch((e) => {
+-                        this.logger.warn(`Could not set up StateMap for ` +
+-                            `${this.deviceId(cb.connectionInfo)}: ${e}`);
+-                    });
 +                const callbacks = [...this.stateMapCallback];
 +                const results = await Promise.allSettled(callbacks.map(cb => this.setupStateMapWithRetry(cb.connectionInfo, cb.networkDevice)));
 +                for (let i = 0; i < results.length; i++) {
 +                    const result = results[i];
 +                    if (result.status === 'rejected') {
-+                        LogEmitter_1.Logger.warn(`StateMap setup failed: ${result.reason instanceof Error ? result.reason.message : result.reason}`);
++                        this.logger.warn(`StateMap setup failed: ${result.reason instanceof Error ? result.reason.message : result.reason}`);
 +                    }
 +                    else if (this.options.enableFileTranfer && this.options.downloadDbSources) {
 +                        const cb = callbacks[i];
 +                        // Mixboard uses the database for artwork only. Start it after
 +                        // StateMap so track/BPM/playback data is available first.
 +                        void this.downloadDatabase(cb.networkDevice, cb.connectionInfo).catch((e) => {
-+                            LogEmitter_1.Logger.warn(`Database download failed for ${cb.connectionInfo.address}: ${e instanceof Error ? e.message : e}`);
++                            this.logger.warn(`Database download failed for ${cb.connectionInfo.address}: ${e instanceof Error ? e.message : e}`);
 +                        });
 +                    }
 +                }
@@ -197,19 +176,30 @@ index 00656fc..b673840 100644
 +                    this.emit('ready');
 +                }
 +                else {
-+                    LogEmitter_1.Logger.warn('No StateMap service could be initialized; realtime deck data is unavailable');
++                    this.logger.warn('No StateMap service could be initialized; realtime deck data is unavailable');
                  }
 -                this.emit('ready');
              }
              else {
-                 LogEmitter_1.Logger.log(`Waiting for devices ...`);
-@@ -147,15 +146,8 @@ class StageLinqDevices extends events_1.EventEmitter {
+                 // Log at trace when idle (no devices), debug when devices are connecting
+@@ -205,26 +214,8 @@ class StageLinqDevices extends events_1.EventEmitter {
                  await networkDevice.connect();
                  // Setup file transfer service
                  await this.setupFileTransferService(networkDevice, connectionInfo);
--                // Download the database
+-                // Download the database, but do not wait for it. StateMap is set up
+-                // immediately after this, so awaiting a multi-megabyte transfer delays
+-                // the first detected track by the length of the download. The database
+-                // only carries metadata the wire does not (the record label), so tracks
+-                // that play before it lands are emitted without it rather than late.
+-                //
+-                // A failure here must not fail the connection either: it would send a
+-                // perfectly good device back through the retry loop over metadata.
 -                if (this.options.enableFileTranfer && this.options.downloadDbSources) {
--                    await this.downloadDatabase(networkDevice, connectionInfo);
+-                    void this.downloadDatabase(networkDevice, connectionInfo)
+-                        .catch((e) => {
+-                        this.logger.warn(`Could not download database from ` +
+-                            `${this.deviceId(connectionInfo)}: ${e}`);
+-                    });
 -                }
                  // Setup other services that should be initialized before StateMap here.
 -                // StateMap will be initialized after all devices have completed
@@ -220,39 +210,10 @@ index 00656fc..b673840 100644
                  // Append to the list of states we need to setup later.
                  this.stateMapCallback.push({ connectionInfo, networkDevice });
                  // Mark this device as connected.
-@@ -168,12 +160,12 @@ class StageLinqDevices extends events_1.EventEmitter {
-                 LogEmitter_1.Logger.warn(`Could not connect to ${this.deviceId(connectionInfo)} ` +
-                     `(${attempt}/${this.options.maxRetries}): ${e}`);
-                 attempt += 1;
--                (0, utils_1.sleep)(500);
-+                await (0, utils_1.sleep)(2000);
-             }
+@@ -324,6 +315,22 @@ class StageLinqDevices extends events_1.EventEmitter {
+             this.logger.debug(`BeatInfo not available for ${connectionInfo.address}: ${e}`);
          }
--        // We failed 3 times. Throw exception.
--        this.discoveryStatus.set(this.deviceId(connectionInfo), ConnectionStatus.FAILED);
--        throw new Error(`Could not connect to ${this.deviceId(connectionInfo)}`);
-+        // We exhausted all retries. Reset status so device can be retried on next discovery.
-+        LogEmitter_1.Logger.warn(`Failed to connect to ${this.deviceId(connectionInfo)} after ${this.options.maxRetries} attempts. Will retry on next discovery.`);
-+        this.discoveryStatus.delete(this.deviceId(connectionInfo));
      }
-     async setupFileTransferService(networkDevice, connectionInfo) {
-         const sourceId = this.sourceId(connectionInfo);
-@@ -235,6 +227,33 @@ class StageLinqDevices extends events_1.EventEmitter {
-         player.on('nowPlaying', (status) => {
-             this.emit('nowPlaying', status);
-         });
-+        // Setup BeatInfo service for real-time beat/sample position
-+        try {
-+            const BeatInfo = require('../services/BeatInfo').BeatInfo;
-+            const beatInfo = await networkDevice.connectToService(BeatInfo);
-+            beatInfo.on('beatMessage', (data) => {
-+                this.emit('beatMessage', data);
-+            });
-+            LogEmitter_1.Logger.info(`BeatInfo service connected for ${connectionInfo.address}`);
-+        } catch (e) {
-+            LogEmitter_1.Logger.warn(`BeatInfo service unavailable for ${connectionInfo.address}: ${e.message}`);
-+        }
-+    }
 +    async setupStateMapWithRetry(connectionInfo, networkDevice) {
 +        let lastError;
 +        for (let attempt = 1; attempt <= 3; attempt++) {
@@ -261,33 +222,34 @@ index 00656fc..b673840 100644
 +            }
 +            catch (e) {
 +                lastError = e;
-+                LogEmitter_1.Logger.warn(`StateMap setup attempt ${attempt}/3 failed for ${connectionInfo.address}: ${e instanceof Error ? e.message : e}`);
++                this.logger.warn(`StateMap setup attempt ${attempt}/3 failed for ${connectionInfo.address}: ${e instanceof Error ? e.message : e}`);
 +                if (attempt < 3) {
 +                    await (0, utils_1.sleep)(attempt * 1000);
 +                }
 +            }
 +        }
 +        throw lastError;
-     }
++    }
      deviceId(device) {
          return `${device.address}:${device.port}:` +
+             `[${device.source}/${device.software.name}]`;
 diff --git a/node_modules/stagelinq/dist/network/announce.js b/node_modules/stagelinq/dist/network/announce.js
-index 408d2f4..97cca7d 100644
+index 8cef4b4..e03c3d8 100644
 --- a/node_modules/stagelinq/dist/network/announce.js
 +++ b/node_modules/stagelinq/dist/network/announce.js
-@@ -17,7 +17,7 @@ const dgram_1 = require("dgram");
- const LogEmitter_1 = require("../LogEmitter");
+@@ -16,7 +16,7 @@ const types_1 = require("../types");
+ const dgram_1 = require("dgram");
+ const logger_1 = require("../types/logger");
  const os_1 = require("os");
- const assert_1 = require("assert");
 -const ip_1 = require("ip");
 +const tcp_1 = require("../utils/tcp");
  const WriteContext_1 = require("../utils/WriteContext");
  /**
   * Find all broadcast targets for network interfaces.
-@@ -36,9 +36,8 @@ function findBroadcastTargets() {
-             continue;
-         for (const entry of i) {
-             if (entry.family === 'IPv4' && entry.internal === false) {
+@@ -39,9 +39,8 @@ function findBroadcastTargets() {
+                 // interfaces that rarely host StageLinq devices
+                 if (entry.address.startsWith('169.254.'))
+                     continue;
 -                const info = (0, ip_1.subnet)(entry.address, entry.netmask);
                  targets.push({
 -                    broadcastIP: info.broadcastAddress,
@@ -296,21 +258,30 @@ index 408d2f4..97cca7d 100644
                  });
              }
 diff --git a/node_modules/stagelinq/dist/services/FileTransfer.js b/node_modules/stagelinq/dist/services/FileTransfer.js
-index 5a95c7d..68a8fba 100644
+index 4973f27..c71c1ec 100644
 --- a/node_modules/stagelinq/dist/services/FileTransfer.js
 +++ b/node_modules/stagelinq/dist/services/FileTransfer.js
-@@ -24,27 +24,32 @@ class FileTransfer extends Service_1.Service {
+@@ -31,6 +31,8 @@ class FileTransfer extends Service_1.Service {
      constructor() {
          super(...arguments);
          this.receivedFile = null;
 +        this.receivedRanges = [];
 +        this.transferError = null;
          this._available = true;
+         /**
+          * The device's real chunk size, measured from the wire. Null until a chunk
+@@ -39,6 +41,9 @@ class FileTransfer extends Service_1.Service {
+          * service.
+          */
+         this.deviceChunkSize = null;
 +        this.on('protocolError', (err) => {
 +            this.transferError = err instanceof Error ? err : new Error(String(err));
 +        });
      }
      async init() { }
+     /**
+@@ -58,22 +63,22 @@ class FileTransfer extends Service_1.Service {
+     }
      parseData(p_ctx) {
          const check = p_ctx.getString(4);
 -        (0, assert_1.strict)(check === MAGIC_MARKER);
@@ -341,7 +312,7 @@ index 5a95c7d..68a8fba 100644
          const messageId = p_ctx.readUInt32();
          switch (messageId) {
              case MessageId.SourceLocations: {
-@@ -56,19 +61,20 @@ class FileTransfer extends Service_1.Service {
+@@ -85,19 +90,20 @@ class FileTransfer extends Service_1.Service {
                      sources.push(location);
                  }
                  // Final three bytes should be 0x1 0x1 0x1
@@ -367,7 +338,7 @@ index 5a95c7d..68a8fba 100644
                  // Last 4 bytes (FAT32) indicate size of file
                  p_ctx.seek(49);
                  const size = p_ctx.readUInt32();
-@@ -76,6 +82,7 @@ class FileTransfer extends Service_1.Service {
+@@ -105,6 +111,7 @@ class FileTransfer extends Service_1.Service {
                      id: messageId,
                      message: {
                          size: size,
@@ -375,7 +346,7 @@ index 5a95c7d..68a8fba 100644
                      },
                  };
              }
-@@ -83,41 +90,42 @@ class FileTransfer extends Service_1.Service {
+@@ -112,43 +119,45 @@ class FileTransfer extends Service_1.Service {
                  // End of result indication?
                  return {
                      id: messageId,
@@ -406,8 +377,10 @@ index 5a95c7d..68a8fba 100644
 +                (0, assert_1.strict)(p_ctx.readUInt32() === 0x0, `Invalid FileTransfer chunk reserved field (transactionId=${transactionId})`);
                  const offset = p_ctx.readUInt32();
                  const chunksize = p_ctx.readUInt32();
+                 // The declared size must match what actually arrived. That is the real
+                 // integrity check; there is deliberately no upper bound on it, because
+                 // the device chooses the chunk size and Engine OS 5.x exceeds 4096.
 -                (0, assert_1.strict)(chunksize === p_ctx.sizeLeft());
--                (0, assert_1.strict)(p_ctx.sizeLeft() <= exports.CHUNK_SIZE);
 +                (0, assert_1.strict)(chunksize === p_ctx.sizeLeft(), `Invalid FileTransfer chunk length ${chunksize}; payload has ${p_ctx.sizeLeft()} bytes`);
                  return {
                      id: messageId,
@@ -427,7 +400,7 @@ index 5a95c7d..68a8fba 100644
                  };
              }
              case MessageId.ServiceDisconnect: {
-@@ -125,7 +133,7 @@ class FileTransfer extends Service_1.Service {
+@@ -156,7 +165,7 @@ class FileTransfer extends Service_1.Service {
                  this.disconnect();
                  return {
                      id: messageId,
@@ -436,18 +409,29 @@ index 5a95c7d..68a8fba 100644
                  };
              }
              default:
-@@ -137,63 +145,106 @@ class FileTransfer extends Service_1.Service {
+@@ -168,76 +177,110 @@ class FileTransfer extends Service_1.Service {
      }
      messageHandler(p_data) {
          if (p_data.id === MessageId.FileTransferChunk && this.receivedFile) {
--            (0, assert_1.strict)(this.receivedFile.sizeLeft() >= p_data.message.size);
--            this.receivedFile.write(p_data.message.data);
+-            const room = this.receivedFile.sizeLeft();
+-            if (room <= 0)
+-                return;
+-            const chunk = p_data.message.data;
+-            const fileSize = this.receivedFile.tell() + room;
+-            this.noteChunkSize(this.receivedFile.tell(), chunk.byteLength, fileSize);
+-            // Write only what still fits. A device may overrun the declared file size
+-            // on the final chunk, and WriteContext is autoGrow by default — letting it
+-            // resize would push the buffer past `size`, so isEOF() would never become
+-            // true and getFile() would spin until DOWNLOAD_TIMEOUT. Slicing keeps the
+-            // write position landing exactly on the end of the file.
+-            this.receivedFile.write(room < chunk.byteLength ? chunk.subarray(0, room) : chunk);
 +            const { data, offset, size } = p_data.message;
 +            const total = this.receivedFile.buffer.byteLength;
 +            const end = offset + size;
 +            if (!Number.isInteger(offset) || !Number.isInteger(size) || offset < 0 || size < 0 || end > total || data.byteLength !== size) {
 +                throw new RangeError(`Invalid FileTransfer chunk range offset=${offset} size=${size} data=${data.byteLength} total=${total}`);
 +            }
++            this.noteChunkSize(offset, size, total);
 +            new Uint8Array(this.receivedFile.buffer, offset, size).set(data);
 +            const ranges = [...this.receivedRanges, [offset, end]].sort((a, b) => a[0] - b[0]);
 +            const merged = [];
@@ -479,7 +463,10 @@ index 5a95c7d..68a8fba 100644
 -        const txinfo = await this.waitForMessage(MessageId.FileTransferId);
 -        if (txinfo) {
 -            this.receivedFile = new WriteContext_1.WriteContext({ size: txinfo.size });
--            const totalChunks = Math.ceil(txinfo.size / exports.CHUNK_SIZE);
+-            // Over-requesting is harmless (the device stops at EOF) but requesting
+-            // too few chunks would leave the write buffer short of isEOF() and hang,
+-            // so fall back to the smaller assumed size until the real one is known.
+-            const totalChunks = Math.ceil(txinfo.size / (this.deviceChunkSize ?? exports.CHUNK_SIZE));
 -            const total = parseInt(txinfo.size);
 +        this._available = false;
 +        this.transferError = null;
@@ -495,7 +482,7 @@ index 5a95c7d..68a8fba 100644
 +                throw new Error(`Device returned invalid FileTransfer size '${txinfo.size}'`);
 +            }
              if (total === 0) {
-                 LogEmitter_1.Logger.warn(`${p_location} doesn't exist or is a streaming file`);
+                 this.logger.warn(`${p_location} doesn't exist or is a streaming file`);
                  return new Uint8Array(0);
              }
 -            await this.requestChunkRange(txinfo.txid, 0, totalChunks - 1);
@@ -511,18 +498,21 @@ index 5a95c7d..68a8fba 100644
 -                            sizeLeft: this.receivedFile?.sizeLeft() ?? 0,
 -                            total: txinfo.size,
 -                            bytesDownloaded: bytesDownloaded,
--                            percentComplete: percentComplete
+-                            percentComplete: percentComplete,
 -                        });
--                        LogEmitter_1.Logger.debug(`Reading ${p_location} progressComplete=${Math.ceil(percentComplete)}% ${bytesDownloaded}/${total}`);
+-                        this.logger.debug(`Reading ${p_location} progressComplete=${Math.ceil(percentComplete)}% ${bytesDownloaded}/${total}`);
 -                        await (0, sleep_1.sleep)(200);
 -                    }
--                    LogEmitter_1.Logger.debug(`Download complete.`);
+-                    this.logger.debug(`Download complete.`);
 -                    resolve(true);
 +            this.receivedFile = new WriteContext_1.WriteContext({ size: total, autoGrow: false });
 +            this.receivedRanges = [];
-+            const totalChunks = Math.ceil(total / exports.CHUNK_SIZE);
++            // Over-requesting is harmless (the device stops at EOF) but requesting
++            // too few chunks would leave the write buffer short of isEOF() and hang,
++            // so fall back to the smaller assumed size until the real one is known.
++            const totalChunks = Math.ceil(total / (this.deviceChunkSize ?? exports.CHUNK_SIZE));
 +            const transactionId = txinfo.transactionId ?? 0;
-+            const transferId = txinfo.transferId ?? 1;
++            const transferId = txinfo.transferId ?? txinfo.txid ?? 1;
 +            const emitProgress = () => {
 +                const bytesDownloaded = total - this.receivedFile.sizeLeft();
 +                const percentComplete = (bytesDownloaded / total) * 100;
@@ -554,21 +544,21 @@ index 5a95c7d..68a8fba 100644
              }
 -            catch (err) {
 -                const msg = `Could not read database from ${p_location}: ${err instanceof Error ? err.message : err}`;
--                LogEmitter_1.Logger.error(msg);
+-                this.logger.error(msg);
 -                this._available = true;
 -                throw new Error(msg);
 +            if (lastBytesDownloaded < total) {
 +                emitProgress();
              }
-+            LogEmitter_1.Logger.debug(`Download complete.`);
-             LogEmitter_1.Logger.debug(`Signaling transfer complete.`);
++            this.logger.debug(`Download complete.`);
+             this.logger.debug(`Signaling transfer complete.`);
 -            await this.signalTransferComplete();
 +            await this.signalTransferComplete(transactionId);
 +            return this.receivedFile.getBuffer();
 +        }
 +        catch (err) {
 +            const msg = `Could not read database from ${p_location}: ${err instanceof Error ? err.message : err}`;
-+            LogEmitter_1.Logger.error(msg);
++            this.logger.error(msg);
 +            throw new Error(msg, { cause: err });
 +        }
 +        finally {
@@ -583,7 +573,96 @@ index 5a95c7d..68a8fba 100644
      }
      async getSources() {
          const result = [];
-@@ -251,25 +302,25 @@ class FileTransfer extends Service_1.Service {
+@@ -303,22 +346,24 @@ class FileTransfer extends Service_1.Service {
+             }
+             // Clamp the requested range to file size
+             const fileSize = txinfo.size;
++            const transactionId = txinfo.transactionId ?? 0;
++            const transferId = txinfo.transferId ?? txinfo.txid ?? 1;
+             const endOffset = Math.min(offset + length, fileSize);
+             const actualLength = Math.max(0, endOffset - offset);
+             if (actualLength === 0 || offset >= fileSize) {
+-                await this.signalTransferComplete();
++                await this.signalTransferComplete(transactionId);
+                 return Buffer.alloc(0);
+             }
+             const chunkSize = this.deviceChunkSize ?? exports.CHUNK_SIZE;
+             const startChunk = Math.floor(offset / chunkSize);
+             const endChunk = Math.floor((endOffset - 1) / chunkSize);
+             const firstByteStart = startChunk * chunkSize;
+-            const received = await this.receiveChunks(p_location, txinfo.txid, startChunk, endChunk, {
++            const received = await this.receiveChunks(p_location, transactionId, transferId, startChunk, endChunk, {
+                 firstByteStart,
+                 fileSize,
+                 targetBytes: endOffset - firstByteStart,
+             });
+-            await this.signalTransferComplete();
++            await this.signalTransferComplete(transactionId);
+             // Extract the exact bytes requested. Chunks are concatenated in arrival
+             // order rather than placed by their reported offset: the device answers a
+             // contiguous range sequentially over TCP, which is the same property
+@@ -343,13 +388,15 @@ class FileTransfer extends Service_1.Service {
+         const txinfo = await this.waitForMessage(MessageId.FileTransferId);
+         if (!txinfo || txinfo.size === 0)
+             return;
++        const transactionId = txinfo.transactionId ?? 0;
++        const transferId = txinfo.transferId ?? txinfo.txid ?? 1;
+         // `targetBytes: 1` resolves on the first chunk, whatever its size.
+-        await this.receiveChunks(p_location, txinfo.txid, 0, 0, {
++        await this.receiveChunks(p_location, transactionId, transferId, 0, 0, {
+             firstByteStart: 0,
+             fileSize: txinfo.size,
+             targetBytes: 1,
+         });
+-        await this.signalTransferComplete();
++        await this.signalTransferComplete(transactionId);
+     }
+     /**
+      * Request chunks `p_startChunk`..`p_endChunk` and concatenate them in arrival
+@@ -359,19 +406,27 @@ class FileTransfer extends Service_1.Service {
+      * whenever the requested range was computed with a smaller chunk size than
+      * the device actually uses, because fewer chunks then cover the same bytes.
+      */
+-    async receiveChunks(p_location, p_txid, p_startChunk, p_endChunk, p_range) {
++    async receiveChunks(p_location, p_transactionId, p_transferId, p_startChunk, p_endChunk, p_range) {
+         const chunks = [];
+         let total = 0;
+         const chunkPromise = new Promise((resolve, reject) => {
+-            const timeout = setTimeout(() => {
++            const cleanup = () => {
++                clearTimeout(timeout);
+                 this.removeListener('message', chunkListener);
++                this.removeListener('protocolError', errorListener);
++            };
++            const timeout = setTimeout(() => {
++                cleanup();
+                 reject(new Error(`Timeout reading range from '${p_location}'`));
+             }, types_1.DOWNLOAD_TIMEOUT);
+             const finish = () => {
+-                clearTimeout(timeout);
+-                this.removeListener('message', chunkListener);
++                cleanup();
+                 resolve();
+             };
++            const errorListener = (err) => {
++                cleanup();
++                reject(err instanceof Error ? err : new Error(String(err)));
++            };
+             const chunkListener = (p_message) => {
+                 if (p_message.id !== MessageId.FileTransferChunk)
+                     return;
+@@ -386,8 +441,9 @@ class FileTransfer extends Service_1.Service {
+                 }
+             };
+             this.addListener('message', chunkListener);
++            this.addListener('protocolError', errorListener);
+         });
+-        await this.requestChunkRange(p_txid, p_startChunk, p_endChunk);
++        await this.requestChunkRange(p_transactionId, p_transferId, p_startChunk, p_endChunk);
+         await chunkPromise;
+         return Buffer.concat(chunks);
+     }
+@@ -421,25 +477,25 @@ class FileTransfer extends Service_1.Service {
          ctx.writeUInt32(0x0); // Not sure why we need 0x0 here
          await this.writeWithLength(ctx);
      }
@@ -605,7 +684,7 @@ index 5a95c7d..68a8fba 100644
          await this.writeWithLength(ctx);
      }
 -    async signalTransferComplete() {
-+    async signalTransferComplete(p_transactionId) {
++    async signalTransferComplete(p_transactionId = 0) {
          // 0x7d6: seems to be the code to signal transfer completed
          const ctx = new WriteContext_1.WriteContext();
          ctx.writeFixedSizedString(MAGIC_MARKER);
@@ -615,18 +694,26 @@ index 5a95c7d..68a8fba 100644
          await this.writeWithLength(ctx);
      }
 diff --git a/node_modules/stagelinq/dist/services/Service.js b/node_modules/stagelinq/dist/services/Service.js
-index c2c81c6..dbf91ec 100644
+index 8ea80f2..2a82fd6 100644
 --- a/node_modules/stagelinq/dist/services/Service.js
 +++ b/node_modules/stagelinq/dist/services/Service.js
-@@ -104,6 +104,7 @@ class Service extends events_1.EventEmitter {
+@@ -105,6 +105,7 @@ class Service extends events_1.EventEmitter {
+                 }
+                 catch (err) {
+                     // Skip this message only; framing and `queue` are outside this catch.
++                    this.emit('protocolError', err);
+                     this.logger.error(err instanceof Error ? err.message : String(err));
+                 }
              }
-             catch (err) {
-                 // FIXME: Rethrow based on the severity?
-+                this.emit('protocolError', err);
-                 LogEmitter_1.Logger.error(err);
-             }
-         });
-@@ -132,14 +133,26 @@ class Service extends events_1.EventEmitter {
+@@ -112,6 +113,7 @@ class Service extends events_1.EventEmitter {
+         catch (err) {
+             // Framing itself failed — the read is unusable, so drop it rather than
+             // letting the throw escape into the socket's 'data' handler.
++            this.emit('protocolError', err);
+             this.logger.error(err instanceof Error ? err.message : String(err));
+         }
+     }
+@@ -145,14 +147,26 @@ class Service extends events_1.EventEmitter {
      }
      async waitForMessage(p_messageId) {
          return await new Promise((resolve, reject) => {
@@ -656,10 +743,10 @@ index c2c81c6..dbf91ec 100644
              }, types_1.MESSAGE_TIMEOUT);
          });
 diff --git a/node_modules/stagelinq/dist/services/StateMap.js b/node_modules/stagelinq/dist/services/StateMap.js
-index 9562ac2..4c09e32 100644
+index 30be638..279b0b2 100644
 --- a/node_modules/stagelinq/dist/services/StateMap.js
 +++ b/node_modules/stagelinq/dist/services/StateMap.js
-@@ -13,64 +13,140 @@ exports.States = [
+@@ -26,80 +26,148 @@ exports.States = [
      types_1.StageLinqValue.MixerCH3faderPosition,
      types_1.StageLinqValue.MixerCH4faderPosition,
      types_1.StageLinqValue.MixerCrossfaderPosition,
@@ -696,6 +783,10 @@ index 9562ac2..4c09e32 100644
 +    types_1.StageLinqValue.EngineDeck1TrackSongAnalyzed,
 +    types_1.StageLinqValue.EngineDeck1TrackSampleRate,
 +    types_1.StageLinqValue.EngineDeck1TrackCurrentBPM,
+     types_1.StageLinqValue.EngineDeck1TrackGenre,
+     types_1.StageLinqValue.EngineDeck1TrackCurrentKey,
+-    types_1.StageLinqValue.EngineDeck1TrackTrackLength,
+-    types_1.StageLinqValue.EngineDeck1TrackTrackURI,
 +    types_1.StageLinqValue.EngineDeck1TrackCurrentKeyIndex,
 +    types_1.StageLinqValue.EngineDeck1TrackKeyLock,
 +    types_1.StageLinqValue.EngineDeck1TrackCuePosition,
@@ -730,6 +821,10 @@ index 9562ac2..4c09e32 100644
 +    types_1.StageLinqValue.EngineDeck2TrackSongAnalyzed,
 +    types_1.StageLinqValue.EngineDeck2TrackSampleRate,
 +    types_1.StageLinqValue.EngineDeck2TrackCurrentBPM,
+     types_1.StageLinqValue.EngineDeck2TrackGenre,
+     types_1.StageLinqValue.EngineDeck2TrackCurrentKey,
+-    types_1.StageLinqValue.EngineDeck2TrackTrackLength,
+-    types_1.StageLinqValue.EngineDeck2TrackTrackURI,
 +    types_1.StageLinqValue.EngineDeck2TrackCurrentKeyIndex,
 +    types_1.StageLinqValue.EngineDeck2TrackKeyLock,
 +    types_1.StageLinqValue.EngineDeck2TrackCuePosition,
@@ -763,6 +858,10 @@ index 9562ac2..4c09e32 100644
 +    types_1.StageLinqValue.EngineDeck3TrackSongAnalyzed,
 +    types_1.StageLinqValue.EngineDeck3TrackSampleRate,
 +    types_1.StageLinqValue.EngineDeck3TrackCurrentBPM,
+     types_1.StageLinqValue.EngineDeck3TrackGenre,
+     types_1.StageLinqValue.EngineDeck3TrackCurrentKey,
+-    types_1.StageLinqValue.EngineDeck3TrackTrackLength,
+-    types_1.StageLinqValue.EngineDeck3TrackTrackURI,
 +    types_1.StageLinqValue.EngineDeck3TrackCurrentKeyIndex,
 +    types_1.StageLinqValue.EngineDeck3TrackKeyLock,
 +    types_1.StageLinqValue.EngineDeck3TrackCuePosition,
@@ -796,6 +895,10 @@ index 9562ac2..4c09e32 100644
 +    types_1.StageLinqValue.EngineDeck4TrackSongAnalyzed,
 +    types_1.StageLinqValue.EngineDeck4TrackSampleRate,
 +    types_1.StageLinqValue.EngineDeck4TrackCurrentBPM,
+     types_1.StageLinqValue.EngineDeck4TrackGenre,
+     types_1.StageLinqValue.EngineDeck4TrackCurrentKey,
+-    types_1.StageLinqValue.EngineDeck4TrackTrackLength,
+-    types_1.StageLinqValue.EngineDeck4TrackTrackURI,
 +    types_1.StageLinqValue.EngineDeck4TrackCurrentKeyIndex,
 +    types_1.StageLinqValue.EngineDeck4TrackKeyLock,
 +    types_1.StageLinqValue.EngineDeck4TrackCuePosition,
@@ -825,12 +928,12 @@ index 9562ac2..4c09e32 100644
 +    "/Engine/Deck1/Pad/",
 +    "/Engine/Deck2/Pad/",
 +    "/Engine/Deck3/Pad/",
-+    "/Engine/Deck4/Pad/"
++    "/Engine/Deck4/Pad/",
  ];
  const MAGIC_MARKER = 'smaa';
  // FIXME: Is this thing really an interval?
 diff --git a/node_modules/stagelinq/dist/utils/tcp.js b/node_modules/stagelinq/dist/utils/tcp.js
-index c232733..ea5efd4 100644
+index ea252ac..d9a094a 100644
 --- a/node_modules/stagelinq/dist/utils/tcp.js
 +++ b/node_modules/stagelinq/dist/utils/tcp.js
 @@ -1,10 +1,35 @@
@@ -841,7 +944,7 @@ index c232733..ea5efd4 100644
  const net_1 = require("net");
  const promise_socket_1 = require("promise-socket");
  const types_1 = require("../types");
- const LogEmitter_1 = require("../LogEmitter");
+ const logger_1 = require("../types/logger");
 +function parseIpv4Octets(value, label) {
 +    if (typeof value !== 'string') {
 +        throw new Error(`Invalid IPv4 ${label}: ${value}`);
@@ -866,6 +969,6 @@ index c232733..ea5efd4 100644
 +    const maskParts = parseIpv4Octets(netmask, 'netmask');
 +    return addrParts.map((octet, idx) => octet | (~maskParts[idx] & 0xff)).join('.');
 +}
- async function connect(p_ip, p_port) {
+ async function connect(p_ip, p_port, logger = logger_1.noopLogger) {
      const socket = new net_1.Socket();
      socket.setTimeout(types_1.CONNECT_TIMEOUT);

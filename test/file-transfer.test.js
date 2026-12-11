@@ -115,3 +115,35 @@ test('aborts a message wait immediately on protocol errors', async () => {
     assert.equal(service.listenerCount('message'), 0);
     assert.equal(service.listenerCount('protocolError'), 1);
 });
+
+test('reads a byte range with non-zero transaction id and transfer id', async () => {
+    const service = createFileTransfer();
+    let chunkRequest;
+    let completedTransactionId;
+
+    service.requestFileTransferId = async () => {
+        setImmediate(() => service.emit('message', {
+            id: 4,
+            message: { size: 10, transactionId: 19, transferId: 3 },
+        }));
+    };
+    service.requestChunkRange = async (...args) => {
+        chunkRequest = args;
+        setImmediate(() => {
+            service.emit('message', {
+                id: 5,
+                message: { transactionId: 19, offset: 0, size: 10, data: Buffer.from('0123456789') },
+            });
+        });
+    };
+    service.signalTransferComplete = async transactionId => {
+        completedTransactionId = transactionId;
+    };
+
+    const range = await service.getFileRange('/USB/track.mp3', 0, 4);
+
+    assert.equal(range.toString(), '0123');
+    assert.deepEqual(chunkRequest, [19, 3, 0, 0]);
+    assert.equal(completedTransactionId, 19);
+    assert.equal(service._available, true);
+});
