@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -10,7 +11,7 @@ const { DbConnection } = require('stagelinq/dist/Databases/DbConnection');
 const { NetworkDevice } = require('stagelinq/dist/network/NetworkDevice');
 const { EAASDiscoverer } = require('stagelinq/dist/eaas/discoverer');
 const { States } = require('stagelinq/dist/services/StateMap');
-const { getIpv4BroadcastAddress } = require('stagelinq/dist/utils/tcp');
+const { connect: tcpConnect, getIpv4BroadcastAddress } = require('stagelinq/dist/utils/tcp');
 
 test('loads stagelinq CJS exports without the legacy ip package', () => {
     assert.equal(typeof stagelinq.StageLinqInstance, 'function');
@@ -107,6 +108,62 @@ test('opens SQLite databases with both better-sqlite3 and stagelinq DbConnection
         const conn = new DbConnection(dbPath);
         assert.equal(conn.getTrackInfo('/music/a.flac').title, 'Track A');
         conn.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('connects and writes over TCP with upgraded ESM promise-socket from CJS', async () => {
+    const received = [];
+    let resolvePayload;
+    const payloadPromise = new Promise(resolve => { resolvePayload = resolve; });
+
+    const server = net.createServer(socket => {
+        socket.on('data', chunk => {
+            received.push(chunk);
+            if (Buffer.concat(received).length >= 5) {
+                resolvePayload(Buffer.concat(received).toString('utf8'));
+            }
+        });
+    });
+
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    let promiseSocket;
+    try {
+        promiseSocket = await tcpConnect('127.0.0.1', port);
+        assert.ok(promiseSocket.socket.localPort > 0);
+        await promiseSocket.write(Buffer.from('hello'));
+        const payload = await payloadPromise;
+        assert.equal(payload, 'hello');
+    } finally {
+        if (promiseSocket) {
+            promiseSocket.destroy();
+        }
+        await new Promise(resolve => server.close(resolve));
+    }
+});
+
+test('adds SQLite album art source with upgraded better-sqlite3-multiple-ciphers and file-type', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mixboard-source-'));
+    const dbPath = path.join(tmpDir, 'm.db');
+    try {
+        const pngHeader = Buffer.from([
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+            0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        ]);
+        const writer = new Database(dbPath);
+        writer.exec('CREATE TABLE AlbumArt (id INTEGER PRIMARY KEY, albumArt BLOB)');
+        writer.prepare('INSERT INTO AlbumArt (id, albumArt) VALUES (?, ?)').run(7, pngHeader);
+        writer.close();
+
+        const device = new NetworkDevice({ address: '127.0.0.1', port: 50000, source: 'test' });
+        await device.addSource('USB', dbPath, tmpDir);
+        try {
+            assert.equal(device.connectedSources.USB.albumArt.extensions[7], 'png');
+        } finally {
+            device.connectedSources.USB.db.close();
+        }
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
