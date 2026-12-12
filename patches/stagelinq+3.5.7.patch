@@ -936,13 +936,25 @@ diff --git a/node_modules/stagelinq/dist/utils/tcp.js b/node_modules/stagelinq/d
 index ea252ac..d9a094a 100644
 --- a/node_modules/stagelinq/dist/utils/tcp.js
 +++ b/node_modules/stagelinq/dist/utils/tcp.js
-@@ -1,10 +1,35 @@
+@@ -1,14 +1,51 @@
  "use strict";
  Object.defineProperty(exports, "__esModule", { value: true });
  exports.connect = connect;
 +exports.getIpv4BroadcastAddress = getIpv4BroadcastAddress;
  const net_1 = require("net");
- const promise_socket_1 = require("promise-socket");
+-const promise_socket_1 = require("promise-socket");
++let promiseSocketPromise;
++async function loadPromiseSocket() {
++    const mod = await (promiseSocketPromise ??= import('promise-socket').catch((err) => {
++        promiseSocketPromise = undefined;
++        throw err;
++    }));
++    const PromiseSocket = mod.PromiseSocket ?? mod.default?.PromiseSocket ?? mod.default;
++    if (typeof PromiseSocket !== 'function') {
++        throw new TypeError('promise-socket module does not export PromiseSocket');
++    }
++    return PromiseSocket;
++}
  const types_1 = require("../types");
  const logger_1 = require("../types/logger");
 +function parseIpv4Octets(value, label) {
@@ -972,3 +984,9 @@ index ea252ac..d9a094a 100644
  async function connect(p_ip, p_port, logger = logger_1.noopLogger) {
      const socket = new net_1.Socket();
      socket.setTimeout(types_1.CONNECT_TIMEOUT);
+-    const promiseSocket = new promise_socket_1.PromiseSocket(socket);
++    const PromiseSocket = await loadPromiseSocket();
++    const promiseSocket = new PromiseSocket(socket);
+     await promiseSocket.connect(p_port, p_ip).catch((e) => {
+         throw new Error(`Failed to connect to '${p_ip}:${p_port}': ${e}`);
+     });
