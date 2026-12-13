@@ -77,3 +77,16 @@ test('applies beatMessage payloads for both (info, data) and (data) signatures',
     assert.equal(manager.state.decks[1].currentPosition, 3);
     assert.equal(updates, 2);
 });
+
+test('stop clears cached database paths and resets connection state', async () => {
+    const manager = new StagelinqManager({ demo: true });
+    await manager.start();
+    manager._dbPaths.set('net://dev/USB', '/tmp/m.db');
+    assert.equal(manager.connected, true);
+
+    await manager.stop();
+    assert.equal(manager.connected, false);
+    assert.equal(manager._dbPaths.size, 0);
+    assert.equal(manager.discoveredDevices.size, 0);
+    assert.equal(manager.state.device.connectionState, 'disconnected');
+});

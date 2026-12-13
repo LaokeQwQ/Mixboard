@@ -91,6 +91,9 @@ class StagelinqManager extends EventEmitter {
                 maxRetries: 10,
                 logger: this._createStagelinqLogger(),
             });
+            this.stagelinqInstance.on('error', (err) => {
+                console.error('[StagelinQ] ❌ Instance error (caught):', err?.message || err);
+            });
             this._attachStagelinqLogger(this.stagelinqInstance.logger);
 
             const devices = this.stagelinqInstance.devices;
@@ -701,6 +704,7 @@ class StagelinqManager extends EventEmitter {
         this._connectedIp = null;
         this.state = this._createEmptyState();
         this.discoveredDevices.clear();
+        this._dbPaths.clear();
         this._dbProgressMilestones.clear();
 
         if (wasConnected) {

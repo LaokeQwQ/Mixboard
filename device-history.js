@@ -6,26 +6,27 @@
 const fs = require('fs');
 const path = require('path');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const HISTORY_FILE = path.join(DATA_DIR, 'device-history.json');
+const DEFAULT_DATA_DIR = path.join(__dirname, 'data');
 
 class DeviceHistory {
-  constructor() {
+  constructor(options = {}) {
+    this.dataDir = options.dataDir || DEFAULT_DATA_DIR;
+    this.historyFile = path.join(this.dataDir, 'device-history.json');
     this.devices = [];
     this._ensureDataDir();
     this._load();
   }
 
   _ensureDataDir() {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(this.dataDir)) {
+      fs.mkdirSync(this.dataDir, { recursive: true });
     }
   }
 
   _load() {
     try {
-      if (fs.existsSync(HISTORY_FILE)) {
-        const raw = fs.readFileSync(HISTORY_FILE, 'utf-8');
+      if (fs.existsSync(this.historyFile)) {
+        const raw = fs.readFileSync(this.historyFile, 'utf-8');
         this.devices = JSON.parse(raw);
       }
     } catch (err) {
@@ -36,7 +37,7 @@ class DeviceHistory {
 
   _save() {
     try {
-      fs.writeFileSync(HISTORY_FILE, JSON.stringify(this.devices, null, 2), 'utf-8');
+      fs.writeFileSync(this.historyFile, JSON.stringify(this.devices, null, 2), 'utf-8');
     } catch (err) {
       console.error('[DeviceHistory] Failed to save history:', err.message);
     }
