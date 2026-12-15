@@ -990,3 +990,14 @@ index ea252ac..d9a094a 100644
      await promiseSocket.connect(p_port, p_ip).catch((e) => {
          throw new Error(`Failed to connect to '${p_ip}:${p_port}': ${e}`);
      });
+diff --git a/node_modules/stagelinq/package.json b/node_modules/stagelinq/package.json
+--- a/node_modules/stagelinq/package.json
++++ b/node_modules/stagelinq/package.json
+@@ -41,7 +41,6 @@
+     "better-sqlite3-multiple-ciphers": "^12.9.0",
+     "console-stamp": "^3.0.3",
+     "file-type": "^16.5.3",
+-    "ip": "^1.1.5",
+     "metadata-connect": "^1.2.0",
+     "minimist": "^1.2.5",
+     "promise-socket": "^7.0.0"
