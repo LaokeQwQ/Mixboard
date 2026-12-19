@@ -15,7 +15,10 @@ const { connect: tcpConnect, getIpv4BroadcastAddress } = require('stagelinq/dist
 
 test('loads stagelinq CJS exports without the legacy ip package', () => {
     assert.equal(typeof stagelinq.StageLinqInstance, 'function');
-    assert.throws(() => require.resolve('ip'), { code: 'MODULE_NOT_FOUND' });
+    const manifest = require.resolve('stagelinq/package.json');
+    const { dependencies } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    assert.equal(Object.hasOwn(dependencies, 'ip'), false);
+    assert.throws(() => require.resolve('ip', { paths: [path.dirname(manifest)] }), { code: 'MODULE_NOT_FOUND' });
 });
 
 test('computes IPv4 broadcast addresses accurately and validates octets', () => {
